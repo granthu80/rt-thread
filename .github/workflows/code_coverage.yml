@@ -1,0 +1,145 @@
+#
+# Copyright (c) 2006-2025, RT-Thread Development Team
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# Change Logs:
+# Date           Author       Notes
+# 2025-01-03     Copilot      Add code coverage workflow for RT-Thread 2025 roadmap
+#
+
+name: Code Coverage
+
+# Controls when the action will run
+on:
+  pull_request:
+    branches:
+      - master
+    paths-ignore:
+      - documentation/**
+      - '**/README.md'
+      - '**/README_zh.md'
+  push:
+    branches:
+      - master
+    paths-ignore:
+      - documentation/**
+      - '**/README.md'
+      - '**/README_zh.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  checks: write
+
+jobs:
+  coverage:
+    runs-on: ubuntu-22.04
+    name: Code Coverage Analysis
+    if: github.repository_owner == 'RT-Thread'
+    
+    steps:
+    - uses: actions/checkout@main
+
+    - name: Install Tools
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get -yqq install scons qemu-system git lcov
+        pip3 install kconfiglib gcovr
+
+    - name: Install Arm ToolChains with Coverage Support
+      shell: bash
+      run: |
+        wget -q https://github.com/RT-Thread/toolchains-ci/releases/download/v1.3/gcc-arm-none-eabi-10-2020-q4-major-x86_64-linux.tar.bz2
+        sudo tar xjf gcc-arm-none-eabi-10-2020-q4-major-x86_64-linux.tar.bz2 -C /opt
+        /opt/gcc-arm-none-eabi-10-2020-q4-major/bin/arm-none-eabi-gcc --version
+        echo "RTT_EXEC_PATH=/opt/gcc-arm-none-eabi-10-2020-q4-major/bin" >> $GITHUB_ENV
+
+    - name: Build BSP with Coverage
+      env:
+        TEST_BSP_ROOT: "bsp/qemu-vexpress-a9"
+        TEST_CONFIG_FILE: "kernel/mem.conf"
+      run: |
+        # Add coverage configuration
+        echo CONFIG_RT_USING_UTESTCASES=y >> $TEST_BSP_ROOT/.config
+        echo CONFIG_RT_USING_COVERAGE=y >> $TEST_BSP_ROOT/.config
+        cat examples/utest/configs/$TEST_CONFIG_FILE >> $TEST_BSP_ROOT/.config
+        
+        # Add coverage flags to rtconfig.py
+        sed -i 's/CFLAGS = /CFLAGS = --coverage /g' $TEST_BSP_ROOT/rtconfig.py
+        sed -i 's/LFLAGS = /LFLAGS = --coverage /g' $TEST_BSP_ROOT/rtconfig.py
+        
+        scons --pyconfig-silent -C $TEST_BSP_ROOT
+        scons -j$(nproc) --strict -C $TEST_BSP_ROOT
+
+    - name: Run Tests with Coverage Collection
+      env:
+        TEST_BSP_ROOT: "bsp/qemu-vexpress-a9"
+      run: |
+        git clone https://github.com/armink/UtestRunner.git
+        pushd $TEST_BSP_ROOT
+        dd if=/dev/zero of=sd.bin bs=1024 count=65536
+        popd
+        pushd UtestRunner
+        timeout 300 python3 qemu_runner.py --system arm --machine vexpress-a9 --elf ../$TEST_BSP_ROOT/rtthread.bin --sd ../$TEST_BSP_ROOT/sd.bin || true
+        popd
+
+    - name: Generate Coverage Report
+      env:
+        TEST_BSP_ROOT: "bsp/qemu-vexpress-a9"
+      run: |
+        # Find and process coverage files
+        find $TEST_BSP_ROOT -name "*.gcda" -o -name "*.gcno" | head -10
+        
+        # Generate coverage report using gcovr
+        gcovr --root . \
+              --exclude examples/ \
+              --exclude tools/ \
+              --exclude documentation/ \
+              --exclude $TEST_BSP_ROOT/packages/ \
+              --html-details coverage_report.html \
+              --xml coverage_report.xml \
+              --print-summary \
+              --fail-under-branch 0 \
+              --fail-under-line 0 || echo "Coverage generated with warnings"
+
+    - name: Upload Coverage Reports
+      uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: coverage-reports
+        path: |
+          coverage_report.html
+          coverage_report.xml
+        retention-days: 30
+
+    - name: Comment Coverage Summary
+      if: github.event_name == 'pull_request'
+      uses: actions/github-script@v6
+      with:
+        script: |
+          const fs = require('fs');
+          try {
+            const coverage = fs.readFileSync('coverage_report.xml', 'utf8');
+            const lineRate = coverage.match(/line-rate="([\d.]+)"/)?.[1] || '0';
+            const branchRate = coverage.match(/branch-rate="([\d.]+)"/)?.[1] || '0';
+            
+            const body = `## 📊 Code Coverage Report
+            
+            - **Line Coverage**: ${(parseFloat(lineRate) * 100).toFixed(2)}%
+            - **Branch Coverage**: ${(parseFloat(branchRate) * 100).toFixed(2)}%
+            
+            📋 Detailed coverage report is available in the artifacts.
+            
+            > This is an automated coverage report for RT-Thread 2025 roadmap testing enhancement.`;
+            
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: body
+            });
+          } catch (error) {
+            console.log('Could not generate coverage comment:', error.message);
+          }

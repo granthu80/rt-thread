@@ -55,8 +55,64 @@ jobs:
         shell: bash
         run: |
           cd documentation
+          
+          # Update project version dynamically
+          LATEST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "v5.2.0")
+          VERSION=${LATEST_TAG#v}
+          sed -i "s/PROJECT_NUMBER.*/PROJECT_NUMBER         = $VERSION/" Doxyfile
+          
+          # Generate documentation with enhanced configuration
           doxygen Doxyfile
-          cat Doxyfile
+          
+          # Create API documentation index
+          cat > html/api_index.html << 'EOF'
+<!DOCTYPE html>
+<html>
+<head>
+    <title>RT-Thread API Documentation</title>
+    <meta charset="UTF-8">
+    <style>
+        body { font-family: Arial, sans-serif; margin: 40px; }
+        .header { border-bottom: 2px solid #0066cc; padding-bottom: 20px; }
+        .section { margin: 20px 0; }
+        .link { display: inline-block; margin: 10px; padding: 10px 20px; 
+                background: #f0f0f0; text-decoration: none; border-radius: 5px; }
+        .link:hover { background: #e0e0e0; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>RT-Thread API Documentation</h1>
+        <p>Complete API reference for RT-Thread Real-Time Operating System</p>
+        <p><strong>Version:</strong> $VERSION | <strong>Generated:</strong> $(date)</p>
+    </div>
+    
+    <div class="section">
+        <h2>Quick Navigation</h2>
+        <a href="modules.html" class="link">📚 Modules</a>
+        <a href="files.html" class="link">📁 Files</a>
+        <a href="globals.html" class="link">🔧 Functions</a>
+        <a href="annotated.html" class="link">📋 Data Structures</a>
+    </div>
+    
+    <div class="section">
+        <h2>Core Components</h2>
+        <a href="group__kernel.html" class="link">🔥 Kernel</a>
+        <a href="group__drivers.html" class="link">🔌 Drivers</a>
+        <a href="group__components.html" class="link">🧩 Components</a>
+        <a href="group__utilities.html" class="link">🛠️ Utilities</a>
+    </div>
+    
+    <div class="section">
+        <p><em>This documentation is automatically generated as part of the RT-Thread 2025 roadmap enhancement.</em></p>
+        <p>For more information, visit: <a href="https://github.com/RT-Thread/rt-thread">RT-Thread GitHub Repository</a></p>
+    </div>
+</body>
+</html>
+EOF
+          
+          echo "Doxygen documentation generated successfully"
+          echo "Documentation size: $(du -sh html/)"
           
       - name: Upload static files as artifact
         id: deployment
